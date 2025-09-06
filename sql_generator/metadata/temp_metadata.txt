@@ -7,7 +7,7 @@
 - latitude: double. Latitude of the station. Units: degrees_north. Standard Name: latitude. Valid Range: -90.0 to 90.0. Fill Value: 99999.0.
 - longitude: double. Longitude of the station. Units: degrees_east. Standard Name: longitude. Valid Range: -180.0 to 180.0. Fill Value: 99999.0.
 - temp: float. Temperature. Units: degrees celcius.  Fill Value: 99999.0.
-
+- pres: float. Pressure below sea level. Can be considered as depth in meters.
 ### General Dataset Info (Applies to all variables)
 - Source: Argo float network
 - Data Type: TrajectoryProfile
