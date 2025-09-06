@@ -7,6 +7,7 @@ from sentence_transformers import SentenceTransformer
 from google import genai
 from sqlalchemy import create_engine
 import pandas as pd
+import json
 # ========================
 # 2. Parse metadata folder
 # ========================
@@ -30,7 +31,7 @@ def parse_metadata_folder(folder_path):
             })
     return metadata_list
 
-folder_path = "C:/Users/athar/OneDrive/Desktop/FloatChat/sql_generator/metadata"
+folder_path = "sql_generator/metadata"
 metadata = parse_metadata_folder(folder_path)
 
 # ========================
@@ -100,7 +101,7 @@ def fire_sql(query):
     engine = create_engine("postgresql+psycopg2://root:atharva123@localhost:5432/ocean_data")
     cleaned_query = query.strip().rstrip(";")
     df = pd.read_sql(f"{cleaned_query}", engine)
-    return df.to_json(orient="records")
+    return json.loads(df.to_json(orient="records"))
 
 def generate_sql(user_query, top_k=3):
     # Step 1: Retrieve relevant metadata inside the function
