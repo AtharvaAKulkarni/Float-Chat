@@ -1,0 +1,163 @@
+import os
+import re
+import chromadb
+from chromadb.config import Settings
+from chromadb.utils import embedding_functions
+from sentence_transformers import SentenceTransformer
+from google import genai
+from sqlalchemy import create_engine
+import pandas as pd
+# ========================
+# 2. Parse metadata folder
+# ========================
+def parse_metadata_folder(folder_path):
+    metadata_list = []
+    for file_name in os.listdir(folder_path):
+        if file_name.endswith(".txt"):
+            file_path = os.path.join(folder_path, file_name)
+            with open(file_path, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            table_match = re.search(r"### Metadata for Table: (\w+)", content)
+            table_name = table_match.group(1) if table_match else file_name.replace(".txt", "")
+
+            column_lines = [line.strip() for line in content.splitlines() if line.startswith("- ")]
+            full_column_text = "\n".join(column_lines)
+
+            metadata_list.append({
+                "table": table_name,
+                "full_text": full_column_text
+            })
+    return metadata_list
+
+folder_path = "C:/Users/athar/OneDrive/Desktop/FloatChat/sql_generator/metadata"
+metadata = parse_metadata_folder(folder_path)
+
+# ========================
+# 3. Initialize Chroma client
+# ========================
+client = chromadb.Client(Settings(
+    persist_directory="chroma_db",
+    anonymized_telemetry=False
+))
+
+# ========================
+# 4. Define Chroma-compatible embedding function
+# ========================
+model = SentenceTransformer("all-MiniLM-L6-v2")
+
+class STEmbedding(embedding_functions.EmbeddingFunction):
+    def __init__(self, model):
+        self.model = model
+    def __call__(self, input):
+        return model.encode(input).tolist()
+
+st_embed = STEmbedding(model)
+
+# ========================
+# 5. Create or get collection
+# ========================
+collection_name = "metadata_collection"
+
+if collection_name in [c.name for c in client.list_collections()]:
+    collection = client.get_collection(name=collection_name)
+else:
+    collection = client.create_collection(
+        name=collection_name,
+        embedding_function=st_embed
+    )
+
+# ========================
+# 6. Add metadata to collection (only first time)
+# ========================
+for i, table in enumerate(metadata):
+    collection.add(
+        documents=[table['full_text']],
+        metadatas=[{"table": table['table']}],
+        ids=[str(i)]
+    )
+
+# collection.persist()
+
+# ========================
+# 7. Retrieve relevant metadata
+# ========================
+def retrieve_metadata(query, top_k=3):
+    results = collection.query(
+        query_texts=[query],
+        n_results=top_k
+    )
+    relevant = []
+    for doc, meta in zip(results['documents'][0], results['metadatas'][0]):
+        relevant.append({"table": meta['table'], "full_text": doc})
+    return relevant
+
+# ========================
+# 8. Generate SQL using GPT (optional)
+# ========================
+gemini_client=client = genai.Client(api_key="AIzaSyAOdvQJsdxV3u3hvkrxQtwhbUPH48gC_4Q")
+def fire_sql(query):
+    engine = create_engine("postgresql+psycopg2://root:atharva123@localhost:5432/ocean_data")
+    cleaned_query = query.strip().rstrip(";")
+    df = pd.read_sql(f"{cleaned_query}", engine)
+    return df.to_json(orient="records")
+
+def generate_sql(user_query, top_k=3):
+    # Step 1: Retrieve relevant metadata inside the function
+    relevant_metadata = retrieve_metadata(user_query, top_k=top_k)
+    
+    if not relevant_metadata:
+        return "No relevant metadata found for this query."
+
+    # Step 2: Build metadata description for the prompt
+    metadata_desc = ""
+    for table in relevant_metadata:
+        metadata_desc += f"Table: {table['table']}, Columns/Details:\n{table['full_text']}\n\n"
+
+    # Step 3: Build the prompt for SQL generation
+    prompt = f"""
+    You are an expert SQL generator. The user will ask for measurements of a parameter from the Argo float dataset. Use the following rules to generate the SQL query:
+
+    1. If the user does NOT mention pressure or depth:
+      - For each unique instant (same latitude, longitude, time), compute the average value of the requested parameter.
+      - This represents the measurement at that instant.
+
+    2. Time-based aggregation:
+      - If the requested date range is 6 days or less, return **daily average** values.
+      - If the range is more than 6 days but less than or equal to 1 month, also return **daily average** values (up to 31 records).
+      - If the range is more than 1 month, return **monthly average** values.
+
+    3. Exclude any fill or missing values:
+      - chla != 99999.0
+      - latitude != 99999.0
+      - longitude != 99999.0
+
+    4. Only include measurements within the user-specified latitude and longitude bounds.
+
+    5. Use PostgreSQL syntax and `DATE_TRUNC` for daily/monthly aggregation.
+
+    6. Group results appropriately based on the rules above.
+
+    7. Order the results by time, then latitude, then longitude.
+
+    8. Generate the query in a single line only. Dont use more than one line.
+
+    9. Dont write any comments. Give just the sql query.
+    User Query: "{user_query}"
+    Database Metadata: {metadata_desc}
+
+    Generate a complete SQL query that follows the rules above.
+    """
+
+    # Step 4: Generate SQL using Gemini
+    response = gemini_client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt
+    )
+    sql_query = response.text.strip()   # remove leading/trailing whitespace
+    sql_query = sql_query.replace("```sql", "").replace("```", "").replace("\n", "").strip()
+
+    return fire_sql(sql_query)
+
+
+
