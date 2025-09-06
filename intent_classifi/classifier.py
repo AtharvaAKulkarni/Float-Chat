@@ -20,3 +20,5 @@ def classify_intent(text):
         "predicted_class": pred,
         "predicted_label": labels[pred]
     }
+
+
