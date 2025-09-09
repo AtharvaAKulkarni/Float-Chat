@@ -5,7 +5,7 @@ from chromadb.config import Settings
 from chromadb.utils import embedding_functions
 from sentence_transformers import SentenceTransformer
 from google import genai
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 import pandas as pd
 import json
 # ========================
@@ -97,11 +97,13 @@ def retrieve_metadata(query, top_k=3):
 # 8. Generate SQL using GPT (optional)
 # ========================
 gemini_client=client = genai.Client(api_key="AIzaSyAOdvQJsdxV3u3hvkrxQtwhbUPH48gC_4Q")
-def fire_sql(query):
+def fire_sql(query, params=None):
     engine = create_engine("postgresql+psycopg2://root:atharva123@localhost:5432/ocean_data")
     cleaned_query = query.strip().rstrip(";")
-    df = pd.read_sql(f"{cleaned_query}", engine)
-    return json.loads(df.to_json(orient="records"))
+    df = pd.read_sql(text(cleaned_query), engine, params=params)
+    if 'm' in df.columns:
+        df['datetime'] = pd.to_datetime(df['m'], unit='ms', utc=True)
+    return json.loads(df.to_json(orient="records", date_format="iso"))
 
 def generate_sql(user_query, top_k=3):
     # Step 1: Retrieve relevant metadata inside the function
@@ -117,7 +119,7 @@ def generate_sql(user_query, top_k=3):
 
     # Step 3: Build the prompt for SQL generation
     prompt = f"""
-    You are an expert SQL generator. The user will ask for measurements of a parameter from the Argo float dataset. Use the following rules to generate the SQL query:
+    You are an expert PostgrsSQL query generator. The user will ask for measurements of a parameter from the Argo float dataset. Use the following rules to generate the PostgresSQL query:
 
     1. If the user does NOT mention pressure or depth:
       - For each unique instant (same latitude, longitude, time), compute the average value of the requested parameter.
@@ -127,6 +129,7 @@ def generate_sql(user_query, top_k=3):
       - If the requested date range is 6 days or less, return **daily average** values.
       - If the range is more than 6 days but less than or equal to 1 month, also return **daily average** values (up to 31 records).
       - If the range is more than 1 month, return **monthly average** values.
+      - If the range is more than 4 month, return **two months average** values.
 
     3. Exclude any fill or missing values:
       - chla != 99999.0
@@ -144,6 +147,9 @@ def generate_sql(user_query, top_k=3):
     8. Generate the query in a single line only. Dont use more than one line.
 
     9. Dont write any comments. Give just the sql query.
+
+    10. If user query mentions location always select latitude and longitude in the sql query.
+    
     User Query: "{user_query}"
     Database Metadata: {metadata_desc}
 
@@ -157,8 +163,15 @@ def generate_sql(user_query, top_k=3):
     )
     sql_query = response.text.strip()   # remove leading/trailing whitespace
     sql_query = sql_query.replace("```sql", "").replace("```", "").replace("\n", "").strip()
+    return (sql_query, fire_sql(sql_query))
 
-    return fire_sql(sql_query)
+
+def ask_llm(prompt):
+    response = gemini_client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt
+    )
+    return response.text
 
 
 

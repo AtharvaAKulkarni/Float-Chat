@@ -5,7 +5,9 @@ MODEL_PATH = r"intent_classifi\floatchat_intent_model"
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 tokenizer = BertTokenizer.from_pretrained(MODEL_PATH)
-model = BertForSequenceClassification.from_pretrained(MODEL_PATH).to(device)
+model = BertForSequenceClassification.from_pretrained(MODEL_PATH)
+model.to(device)
+print(next(model.parameters()).device)
 model.eval()
 
 labels = ['Database Query', 'General Information', 'Out of Scope']
@@ -20,5 +22,4 @@ def classify_intent(text):
         "predicted_class": pred,
         "predicted_label": labels[pred]
     }
-
 
