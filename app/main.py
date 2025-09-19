@@ -178,3 +178,24 @@ async def compare_floats(request: FloatDataRequest):
     """
 
     return fire_sql(final_sql, params)
+
+@app.get('/get-float-data')
+async def get_data(float_number: str):
+    getData=f"""
+    WITH latest_days AS (
+    SELECT DISTINCT DATE(time) as measurement_date
+    FROM temp
+    WHERE platform_number = {float_number}
+    ORDER BY measurement_date DESC
+    LIMIT 10
+    )
+    SELECT 
+        ld.measurement_date,
+        (SELECT AVG(temp) FROM temp WHERE platform_number = {float_number} AND DATE(time) = ld.measurement_date) as avg_temp,
+        (SELECT AVG(chla) FROM chla WHERE platform_number = {float_number} AND DATE(time) = ld.measurement_date) as avg_chla,
+        (SELECT AVG(psal) FROM psal WHERE platform_number = {float_number} AND DATE(time) = ld.measurement_date) as avg_psal,
+        (SELECT AVG(doxy) FROM doxy WHERE platform_number = {float_number} AND DATE(time) = ld.measurement_date) as avg_doxy
+    FROM latest_days ld
+    ORDER BY ld.measurement_date DESC;
+    """
+    return fire_sql(getData)

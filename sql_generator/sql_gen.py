@@ -96,7 +96,8 @@ def retrieve_metadata(query, top_k=3):
 # ========================
 # 8. Generate SQL using GPT (optional)
 # ========================
-gemini_client=client = genai.Client(api_key="AIzaSyAOdvQJsdxV3u3hvkrxQtwhbUPH48gC_4Q")
+# AIzaSyBoc0cYtIfmTdQP2UAgj9wSLWWquhn9A30- another api key
+gemini_client=client = genai.Client(api_key="AIzaSyCNUlAShOGhd1Qq971ccMAzthyBgP-86l4")
 def fire_sql(query, params=None):
     engine = create_engine("postgresql+psycopg2://root:atharva123@localhost:5432/ocean_data")
     cleaned_query = query.strip().rstrip(";")
@@ -128,8 +129,8 @@ def generate_sql(user_query, top_k=3):
     2. Time-based aggregation:
       - If the requested date range is 6 days or less, return **daily average** values.
       - If the range is more than 6 days but less than or equal to 1 month, also return **daily average** values (up to 31 records).
-      - If the range is more than 1 month, return **monthly average** values.
-      - If the range is more than 4 month, return **two months average** values.
+      - If the range is more than 1 month, return *weekly average** values.
+      - If the range is more than 4 month, return **15 days average** values.
 
     3. Exclude any fill or missing values:
       - chla != 99999.0
@@ -158,7 +159,7 @@ def generate_sql(user_query, top_k=3):
 
     # Step 4: Generate SQL using Gemini
     response = gemini_client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-2.0-flash",
         contents=prompt
     )
     sql_query = response.text.strip()   # remove leading/trailing whitespace
@@ -168,7 +169,7 @@ def generate_sql(user_query, top_k=3):
 
 def ask_llm(prompt):
     response = gemini_client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-2.5-pro",
         contents=prompt
     )
     return response.text
