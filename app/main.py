@@ -199,3 +199,125 @@ async def get_data(float_number: str):
     ORDER BY ld.measurement_date DESC;
     """
     return fire_sql(getData)
+
+
+@app.get("/view-profile")
+async def view_profile(float_number: str, time: str):
+    view_profile_query=f"""
+    -- Use predefined depth levels that match typical Argo float resolution
+    SELECT 
+    pres as depth,
+    ROUND(temp::numeric, 3) as temperature,
+    ROUND(chla::numeric, 5) as chlorophyll,
+    ROUND(ph_in_situ_total::numeric, 3) as ph,
+    ROUND(nitrate::numeric, 3) as nitrate,
+    ROUND(doxy::numeric, 3) as oxygen,
+    ROUND(psal::numeric, 3) as salinity
+    FROM (
+    SELECT 
+        t.pres, t.temp, c.chla, p.ph_in_situ_total, n.nitrate, d.doxy, ps.psal,
+        -- Only keep measurements at standard depth levels
+        CASE 
+        WHEN t.pres <= 10 THEN t.pres::integer  -- Keep all surface measurements
+        WHEN t.pres <= 100 THEN t.pres::integer / 5 * 5  -- Round to nearest 5m
+        WHEN t.pres <= 500 THEN t.pres::integer / 10 * 10  -- Round to nearest 10m
+        ELSE t.pres::integer / 50 * 50  -- Round to nearest 50m
+        END as depth_group
+    FROM temp t
+    LEFT JOIN chla c ON t.platform_number = c.platform_number AND t.time = c.time AND t.pres = c.pres
+    LEFT JOIN ph p ON t.platform_number = p.platform_number AND t.time = p.time AND t.pres = p.pres
+    LEFT JOIN nitrate n ON t.platform_number = n.platform_number AND t.time = n.time AND t.pres = n.pres
+    LEFT JOIN doxy d ON t.platform_number = d.platform_number AND t.time = d.time AND t.pres = d.pres
+    LEFT JOIN psal ps ON t.platform_number = ps.platform_number AND t.time = ps.time AND t.pres = ps.pres
+    WHERE t.platform_number = {float_number} 
+        AND DATE(t.time) = '{time}'
+        AND t.pres <= 2000
+    ) sub
+    -- Only keep one measurement per depth group
+    WHERE pres = depth_group
+    ORDER BY depth;
+    """
+    return fire_sql(view_profile_query)
+
+
+
+@app.get("/view-profile")
+async def view_profile(float_number: str, time: str = None):
+    """
+    Get profile data for a specific float with depth and all available parameters
+    """
+    try:
+        # Get the most recent profile if no time specified
+        if not time:
+            time_query = f"""
+            SELECT MAX(time) as latest_time 
+            FROM temp 
+            WHERE platform_number = {float_number}
+            """
+            time_result = fire_sql(time_query)
+            if time_result and len(time_result) > 0:
+                time = time_result[0]['latest_time']
+            else:
+                return {"error": "No data found for this float"}
+        
+        # Query to get profile data with all parameters
+        profile_query = f"""
+        WITH profile_data AS (
+            SELECT 
+                t.depth,
+                t.temp as temperature,
+                p.psal as salinity,
+                c.chla as chlorophyll,
+                n.nitrate,
+                ph.ph,
+                d.doxy as oxygen
+            FROM temp t
+            LEFT JOIN psal p ON t.platform_number = p.platform_number 
+                AND t.time = p.time 
+                AND t.depth = p.depth
+            LEFT JOIN chla c ON t.platform_number = c.platform_number 
+                AND t.time = c.time 
+                AND t.depth = c.depth
+            LEFT JOIN nitrate n ON t.platform_number = n.platform_number 
+                AND t.time = n.time 
+                AND t.depth = n.depth
+            LEFT JOIN ph ON t.platform_number = ph.platform_number 
+                AND t.time = ph.time 
+                AND t.depth = ph.depth
+            LEFT JOIN doxy d ON t.platform_number = d.platform_number 
+                AND t.time = d.time 
+                AND t.depth = d.depth
+            WHERE t.platform_number = {float_number}
+                AND t.time = '{time}'
+                AND t.depth IS NOT NULL
+        )
+        SELECT * FROM profile_data
+        WHERE depth IS NOT NULL
+        ORDER BY depth ASC;
+        """
+        
+        result = fire_sql(profile_query)
+        
+        # Get float metadata
+        metadata_query = f"""
+        SELECT platform_number, platform_type, latitude, longitude, time
+        FROM latest_float_positions 
+        WHERE platform_number = {float_number}
+        LIMIT 1;
+        """
+        metadata = fire_sql(metadata_query)
+        
+        return {
+            "data": result,
+            "profile_date": time,
+            "metadata": metadata[0] if metadata else None
+        }
+        
+    except Exception as e:
+        return {"error": f"Failed to fetch profile data: {str(e)}"}
+
+
+@app.get('/get-danger')
+async def danger_zone():
+    queryDanger="select * from indian_ocean_combined;"
+    return fire_sql(query=queryDanger)

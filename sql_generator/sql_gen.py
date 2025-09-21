@@ -120,42 +120,51 @@ def generate_sql(user_query, top_k=3):
 
     # Step 3: Build the prompt for SQL generation
     prompt = f"""
-    You are an expert PostgrsSQL query generator. The user will ask for measurements of a parameter from the Argo float dataset. Use the following rules to generate the PostgresSQL query:
+            You are an expert PostgreSQL query generator. The user will ask for measurements of a parameter from the Argo float dataset. Follow these rules carefully when generating the SQL query:
 
-    1. If the user does NOT mention pressure or depth:
-      - For each unique instant (same latitude, longitude, time), compute the average value of the requested parameter.
-      - This represents the measurement at that instant.
+            1. If the user does NOT mention pressure or depth:
+            - First, group by exact time, latitude, and longitude to compute the average of the requested parameter.
+            - This represents the measurement at that unique instant.
 
-    2. Time-based aggregation:
-      - If the requested date range is 6 days or less, return **daily average** values.
-      - If the range is more than 6 days but less than or equal to 1 month, also return **daily average** values (up to 31 records).
-      - If the range is more than 1 month, return *weekly average** values.
-      - If the range is more than 4 month, return **15 days average** values.
+            2. Time-based aggregation rules:
+            - If the date range is 6 days or less → return **daily averages**.
+            - If the range is more than 6 days but less than or equal to 1 month → return **daily averages** (up to 31 records).
+            - If the range is more than 1 month but less than or equal to 4 months → return **weekly averages**.
+            - If the range is more than 4 months → return **15-day averages**.
 
-    3. Exclude any fill or missing values:
-      - chla != 99999.0
-      - latitude != 99999.0
-      - longitude != 99999.0
+            3. DATE_TRUNC rules:
+            - PostgreSQL `DATE_TRUNC` only supports fixed units: 'second', 'minute', 'hour', 'day', 'week', 'month', 'quarter', 'year'.
+            - **Never pass values like '15 days' directly into DATE_TRUNC.**
+            - For custom intervals (e.g., 15-day), compute the grouping manually:
+                ```
+                DATE_TRUNC('day', time) - ((EXTRACT(DAY FROM DATE_TRUNC('day', time))::int % 15) * INTERVAL '1 day')
+                ```
+                Use this expression in both SELECT and GROUP BY when grouping by 15-day intervals.
 
-    4. Only include measurements within the user-specified latitude and longitude bounds.
+            4. Filtering:
+            - Exclude rows where the parameter, latitude, or longitude equals 99999.0.
 
-    5. Use PostgreSQL syntax and `DATE_TRUNC` for daily/monthly aggregation.
+            5. Latitude/Longitude bounds:
+            - Only include rows where latitude and longitude are within the user-specified range.
 
-    6. Group results appropriately based on the rules above.
+            6. Grouping rules:
+            - Every non-aggregated column in SELECT **must** appear in GROUP BY.
+            - If you use an aggregate like `AVG(latitude)`, then do NOT include raw `latitude` in GROUP BY.
 
-    7. Order the results by time, then latitude, then longitude.
+            7. Sorting rules:
+            - If data is grouped, only order by the grouped time field and aggregated latitude/longitude if needed.
+            - Never order by non-grouped, non-aggregated fields.
 
-    8. Generate the query in a single line only. Dont use more than one line.
+            8. The query must be generated in **one single line**, with no comments or explanations.
 
-    9. Dont write any comments. Give just the sql query.
+            9. Always include latitude and longitude in SELECT if the user query mentions a location.
 
-    10. If user query mentions location always select latitude and longitude in the sql query.
-    
-    User Query: "{user_query}"
-    Database Metadata: {metadata_desc}
+            User Query: "{user_query}"
+            Database Metadata: {metadata_desc}
 
-    Generate a complete SQL query that follows the rules above.
-    """
+            Generate the complete PostgreSQL query now.
+            """
+
 
     # Step 4: Generate SQL using Gemini
     response = gemini_client.models.generate_content(
